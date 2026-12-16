@@ -1,5 +1,7 @@
 # RDR2 Co-op (story mode)
 
+This fork hosts the unofficial **TempoMenu Preview**. See [TempoMenu instructions](TEMPO-MENU.md) for downloads, Easy Install, and the known limitations. The upstream RDR2 Co-op documentation follows below.
+
 Play Red Dead Redemption 2's story mode with up to 3 friends (unofficial mod,
 early access). The host's world, missions and save are shared: ride together,
 fight side by side, join mission parties and revive each other. Built on

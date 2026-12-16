@@ -14,6 +14,9 @@ namespace RDR2Coop.Net
         public const int ResendMs = 300;
         public const float Min = 0.1f;
 
+        internal static bool UseRealtimeAbilities(bool enabled, bool connected, bool isHost, int rosterCount) =>
+            enabled && connected && (isHost || rosterCount > 1);
+
         // The pause menu stops our game's ticks, so the tick never sees it open (0 "we paused" lines in 876 players'
         // logs, 10 Dec; #114). A pause key pressed in the last tick, then no tick for StallMs: the menu is open.
         // Environment.TickCount values (they wrap: differences only). pressAt 0 = no press.
@@ -71,5 +74,33 @@ namespace RDR2Coop.Net
         }
 
         public void Reset() => _run = 0;
+    }
+
+    // Measure the ability's own pace after its activation transition. Hitches and frozen frames are inconclusive.
+    internal sealed class AbilityPaceProbe
+    {
+        internal enum Result { Sampling, Normal, Slow }
+        readonly SlowDetector _slow = new SlowDetector();
+        int _normal;
+
+        internal Result Sample(float real, float game)
+        {
+            float ratio = game / real;
+            if (!(real > .0005f && real <= SlowDetector.MaxRealStep && ratio >= SlowDetector.FrozenBelow && ratio <= 2f))
+            {
+                _slow.Reset();
+                _normal = 0;
+                return Result.Sampling;
+            }
+            if (_slow.Frame(real, game) < SlowDetector.SlowBelow) return Result.Slow;
+            _normal = ratio >= .9f ? _normal + 1 : 0;
+            return _normal >= 12 ? Result.Normal : Result.Sampling;
+        }
+
+        internal void Reset()
+        {
+            _slow.Reset();
+            _normal = 0;
+        }
     }
 }

@@ -14,6 +14,13 @@ namespace RDR2Coop.Mod
     static class SlowMo
     {
         public static bool On = true;
+        public static bool RealtimeAbilities;
+        public static bool LiveSessionMenu;
+        static bool _realtimeActive;
+        static string _paceSource;
+        static long _paceStartedAt;
+        static bool _paceReported;
+        static readonly AbilityPaceProbe _pace = new AbilityPaceProbe();
         public static bool HostPause = true;   // [Gameplay] HostPauseForAll (Takeo's idea, 2 Dec 2026; any player's since 0.9.1-beta.1): a pause menu pauses every game
         const int PauseEveryMs = 1000, PauseLapseMs = 3000;
         static volatile bool _photoSent;   // the pause we last sent was photo mode (read by the stall timer)
@@ -110,7 +117,7 @@ namespace RDR2Coop.Mod
 
         public static void OnPause(byte from, string text, ServerLink link, long now)
         {
-            if (!HostPause || from == link.MyId) return;
+            if (!HostPause || LiveSessionMenu || from == link.MyId) return;
             if ((text ?? "").StartsWith("1")) { _pausedAt[from] = now; if (text.EndsWith("photo")) _photo.Add(from); else _photo.Remove(from); }
             else { _pausedAt.Remove(from); _photo.Remove(from); }
         }
@@ -125,10 +132,30 @@ namespace RDR2Coop.Mod
 
         public static void Tick(ServerLink link, long now)
         {
-            if (HostPause) Pause(link, now);
+            bool liveMenu = LiveSessionMenu && link.State == LinkState.Connected;
+            if (liveMenu)
+            {
+                if (_stallLink != null || _pausedByHost || _pauseSent) StopSharedPause(link);
+                GuardPauseInputs();
+            }
+            else if (HostPause) Pause(link, now);
+            else if (_stallLink != null || _pausedByHost || _pauseSent) StopSharedPause(link);
             if (_pausedByHost) return;   // nothing else sets the pace while the host has us paused
-            bool connected = link.State == LinkState.Connected && link.Roster.Count > 1;
+            bool linked = link.State == LinkState.Connected;
+            bool connected = linked && link.Roster.Count > 1;
             bool quiet = Cutscenes.Playing || MissionProbe.InMissionScene || HUD.IS_PAUSE_MENU_ACTIVE() || DLC.GET_IS_LOADING_SCREEN_ACTIVE();
+            if (SlowMoShare.UseRealtimeAbilities(RealtimeAbilities, linked, link.IAmHost, link.Roster.Count))
+            {
+                TickRealtimeAbilities(link, quiet, now);
+                return;
+            }
+            if (_realtimeActive)
+            {
+                _realtimeActive = false;
+                _paceSource = null;
+                _detect.Reset();
+                Log("real-time ability mode ended");
+            }
             if (connected && link.IAmHost && now - _ruleSentAt >= RuleEveryMs)
             {
                 link.SendNotice(Protocol.Broadcast, NoticeKind.SlowMo, On ? "rule 1" : "rule 0");
@@ -187,6 +214,48 @@ namespace RDR2Coop.Mod
             }
         }
 
+        static void TickRealtimeAbilities(ServerLink link, bool quiet, long now)
+        {
+            if (!_realtimeActive)
+            {
+                _realtimeActive = true;
+                CoopScript.Log("slow motion: real-time ability mode active: " + (link.Roster.Count > 1 ? "partner connected" : "host waiting for a partner"));
+            }
+            DeadEye(false);
+            if (_sent < 1f)
+            {
+                link.SendNotice(Protocol.Broadcast, NoticeKind.SlowMo, SlowMoShare.Format(1f));
+                _sent = 1f;
+            }
+            if (_applied < 1f)
+            {
+                MISC.SET_TIME_SCALE(1f);
+                _applied = 1f;
+                _from = 0;
+            }
+            if (!quiet) HUD._DISABLE_REDUCED_MENU_TIME_SCALE();
+            string source = null;
+            if (!quiet)
+            {
+                if (Game.Player.IsInDeadEye) source = "Dead Eye";
+                else if (Game.Player.IsInEagleEye) source = "Eagle Eye";
+                else if (Held(0xAC4BD4F1)) source = "weapon/item wheel";
+                else if (Held(0x4CC0E2FE)) source = "satchel input";
+            }
+            if (_paceSource != source)
+            {
+                _paceSource = source;
+                _paceStartedAt = now;
+                _paceReported = false;
+                _pace.Reset();
+            }
+            if (source == null || _paceReported || now - _paceStartedAt < 250) return;
+            var result = _pace.Sample(MISC.GET_SYSTEM_TIME_STEP(), MISC.GET_FRAME_TIME());
+            if (result == AbilityPaceProbe.Result.Sampling) return;
+            _paceReported = true;
+            Log(source + " real-time measurement: " + result);
+        }
+
         // The pause menu freezes our ticks (#114): a pause key in the last tick, then a timer thread (sockets only, no
         // natives) sends "1" every second while the ticks stay stopped; the first tick back sends "0".
         // INPUT_FRONTEND_PAUSE, INPUT_FRONTEND_PAUSE_ALTERNATE, and the other ways into the same paused menu (#114, 11 Dec:
@@ -197,6 +266,38 @@ namespace RDR2Coop.Mod
         static volatile ServerLink _stallLink;
         static System.Threading.Timer _stallTimer;
         static int _stallSends;
+        static bool _loggedPauseInput;
+
+        static void GuardPauseInputs()
+        {
+            if (Cutscenes.Playing || MissionProbe.InMissionScene || DLC.GET_IS_LOADING_SCREEN_ACTIVE() || HUD.IS_PAUSE_MENU_ACTIVE()) return;
+            bool pressed = false;
+            foreach (var key in PauseKeys)
+            {
+                PAD.DISABLE_CONTROL_ACTION(0, key, false);
+                if (PAD.IS_CONTROL_JUST_PRESSED(0, key) || PAD.IS_DISABLED_CONTROL_JUST_PRESSED(0, key)) pressed = true;
+            }
+            if (!pressed || PickList.IsOpen) return;
+            CoopScript.Say("Co-op: use the co-op menu while the room is running");
+            if (_loggedPauseInput) return;
+            _loggedPauseInput = true;
+            CoopScript.Log("pause: blocked a native pause input while connected; the co-op menu is still available");
+        }
+
+        static void StopSharedPause(ServerLink link)
+        {
+            _stallLink = null;
+            if ((_pauseSent || _stallSent) && link.State == LinkState.Connected)
+                link.SendNotice(Protocol.Broadcast, NoticeKind.Pause, "0");
+            _pauseSent = _stallSent = _photoSent = false;
+            _pressAt = 0;
+            _pausedAt.Clear();
+            _photo.Clear();
+            if (!_pausedByHost) return;
+            _pausedByHost = false;
+            _applied = 1f;
+            MISC.SET_TIME_SCALE(1f);
+        }
 
         static void StallCheck(object _)
         {
@@ -204,7 +305,7 @@ namespace RDR2Coop.Mod
             int nowTick = System.Environment.TickCount;
             // photo mode stops our ticks too once the camera moves: keep the pause going while it was on at the last tick
             bool photoStall = _pauseSent && _photoSent && nowTick - _lastTickAt >= 1000;
-            if (link == null || link.State != LinkState.Connected || !(photoStall || SlowMoShare.PauseStalled(_pressAt, _lastTickAt, nowTick))) return;
+            if (LiveSessionMenu || link == null || link.State != LinkState.Connected || !(photoStall || SlowMoShare.PauseStalled(_pressAt, _lastTickAt, nowTick))) return;
             link.SendNotice(Protocol.Broadcast, NoticeKind.Pause, photoStall ? "1 photo" : "1");
             if (!_stallSent) { _stallSent = true; _stallSends = 0; CoopScript.Log($"pause: our pause menu opened (ticks stopped {nowTick - _lastTickAt} ms after the pause key): every player's game pauses"); }
             _stallSends++;

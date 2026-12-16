@@ -64,7 +64,9 @@ namespace RDR2Coop.Mod
             Achievements.On = ini.Get("Gameplay", "GuestAchievements", "Yes").Trim().StartsWith("y", StringComparison.OrdinalIgnoreCase);
             Achievements.DryRun = On(ini, "AchievementsDryRun");
             SlowMo.On = On(ini, "SharedSlowMotion");
+            SlowMo.RealtimeAbilities = SettingsTab.IsOn(ini.Get("Gameplay", "RealtimeAbilities", "No"), false);
             SlowMo.HostPause = On(ini, "HostPauseForAll");
+            SlowMo.LiveSessionMenu = SettingsTab.IsOn(ini.Get("Gameplay", "LiveSessionMenu", "No"), false);
             Bubbles = ini.Get("Gameplay", "Bubbles", "No").Trim().StartsWith("y", StringComparison.OrdinalIgnoreCase);   // beta: off unless asked for
             CompanionPlay = ini.Get("Gameplay", "CompanionPlay", "No").Trim().StartsWith("y", StringComparison.OrdinalIgnoreCase);   // off unless asked for (8.8)
             EntityMigration = ini.Get("Gameplay", "EntityMigration", "No").Trim().StartsWith("y", StringComparison.OrdinalIgnoreCase);   // beta: off unless asked for

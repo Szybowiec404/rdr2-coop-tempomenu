@@ -4049,6 +4049,22 @@ static class NetTests
         d = new SlowDetector();
         for (int i = 0; i < 10; i++) Check(d.Frame(0.2f, 0.033f) == 1f, "hitches are not slow motion");
         for (int i = 0; i < 10; i++) Check(d.Frame(0.016f, 0f) == 1f, "a frozen game (map, pause) is not slow motion");
+        Check(!SlowMoShare.UseRealtimeAbilities(true, false, true, 2), "disconnected story keeps its pace even with stale room state");
+        Check(SlowMoShare.UseRealtimeAbilities(true, true, true, 1), "host can rehearse alone");
+        Check(SlowMoShare.UseRealtimeAbilities(true, true, false, 2), "joined guest uses real-time mode");
+        Check(!SlowMoShare.UseRealtimeAbilities(false, true, true, 2), "mode is opt-in");
+        var eye = new AbilityPaceProbe();
+        for (int i = 0; i < 11; i++) Check(eye.Sample(.016f, .016f) == AbilityPaceProbe.Result.Sampling, "normal pace needs several frames");
+        Check(eye.Sample(.016f, .016f) == AbilityPaceProbe.Result.Normal, "matched steps are normal");
+        eye.Reset();
+        for (int i = 0; i < 12; i++)
+        {
+            Check(eye.Sample(.20f, .033f) == AbilityPaceProbe.Result.Sampling, "a hitch is inconclusive");
+            Check(eye.Sample(.016f, 0f) == AbilityPaceProbe.Result.Sampling, "a frozen frame is inconclusive");
+        }
+        for (int i = 0; i < SlowDetector.Frames - 1; i++)
+            Check(eye.Sample(.016f, .006f) == AbilityPaceProbe.Result.Sampling, "wait for sustained slow pace");
+        Check(eye.Sample(.016f, .006f) == AbilityPaceProbe.Result.Slow, "ability really slows the simulation");
     }
 
     // ---- joining without port forwarding ----

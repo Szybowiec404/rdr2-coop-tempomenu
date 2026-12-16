@@ -173,6 +173,7 @@ namespace RDR2Coop.Mod
             string iniPath = Path.Combine(BaseDirectory, "scripts", "RDR2Coop.ini");
             if (!File.Exists(iniPath)) iniPath = Path.Combine(BaseDirectory, "RDR2Coop.ini");
             if (!File.Exists(iniPath)) iniPath = Path.Combine(BaseDirectory, "..", "scripts", "RDR2Coop.ini");   // our .NET 9 loader: the DLL is in RDR2Coop\, the settings stay in scripts\
+            _logPath = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(iniPath), "RDR2Coop.log"));
             if (!File.Exists(iniPath)) Log("settings file not found next to the game or in scripts\\; using defaults");
             var ini = Ini.Load(iniPath);
             _iniPath = iniPath;
@@ -1675,14 +1676,27 @@ namespace RDR2Coop.Mod
         internal static void StartTrace() => _traceUntil = Environment.TickCount + 20000;
 
         static readonly object LogLock = new object();   // the server and UPnP threads log too
+        static string _logPath = Path.Combine("scripts", "RDR2Coop.log");
 
         internal static void Log(string line)
         {
             try
             {
                 lock (LogLock)
-                    File.AppendAllText(Path.Combine("scripts", "RDR2Coop.log"),
-                        DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss ") + line + Environment.NewLine);
+                {
+                    string entry = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss ") + line + Environment.NewLine;
+                    try { File.AppendAllText(_logPath, entry); }
+                    catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                    {
+                        string userData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                        if (string.IsNullOrEmpty(userData)) throw;
+                        string folder = Path.Combine(userData, "RDR2Coop", "logs");
+                        Directory.CreateDirectory(folder);
+                        string fallback = Path.Combine(folder, "RDR2Coop.log");
+                        File.AppendAllText(fallback, entry);
+                        _logPath = fallback;
+                    }
+                }
                 MissionRecorder.OnLog(line);
             }
             catch (Exception) { }
