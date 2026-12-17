@@ -17,6 +17,10 @@ namespace RDR2Coop.Mod
         public static bool RealtimeAbilities;
         public static bool LiveSessionMenu;
         static bool _realtimeActive;
+        static bool _menuScaleDisabled;
+        static readonly RealtimeRoom _room = new RealtimeRoom();
+        static ServerLink _roomLink;
+        static long _gameClientSentAt = long.MinValue;
         static string _paceSource;
         static long _paceStartedAt;
         static bool _paceReported;
@@ -51,6 +55,12 @@ namespace RDR2Coop.Mod
 
         public static void OnNotice(byte from, string text, ServerLink link, long now)
         {
+            if (text == RealtimeRoom.GameClientNotice)
+            {
+                TrackRoom(link);
+                _room.Observe(from, link.MyId, link.Roster);
+                return;
+            }
             if ((text ?? "").StartsWith("rule "))
             {
                 if (from != link.HostId) return;
@@ -60,6 +70,22 @@ namespace RDR2Coop.Mod
                 return;
             }
             _share.OnNotice(from, text, now);
+        }
+
+        public static void OnRoster(ServerLink link)
+        {
+            TrackRoom(link);
+            _room.KeepRoster(link.Roster);
+            _gameClientSentAt = long.MinValue;
+        }
+
+        static void TrackRoom(ServerLink link)
+        {
+            if (_roomLink == link && link.State == LinkState.Connected) return;
+            _roomLink = link;
+            _room.Clear();
+            _gameClientSentAt = long.MinValue;
+            _hostRule = -1;
         }
 
         static bool Everyone(ServerLink link, long now) => link.IAmHost || _hostRule < 0 || now - _ruleAt > RuleLapseMs ? On : _hostRule == 1;
@@ -95,7 +121,28 @@ namespace RDR2Coop.Mod
                 Log($"Dead Eye started anyway (no one's slow motion): meter {before:0} -> {PLAYER._GET_PLAYER_DEAD_EYE(me):0} to end it ({_deadEyeEnded}x)");
         }
 
-        public static void Stop() { _stallLink = null; _stallTimer?.Dispose(); _stallTimer = null; if (_deadEyeOff) { _deadEyeOff = false; PLAYER._SPECIAL_ABILITY_SET_DISABLED(PLAYER.PLAYER_ID(), false); } }
+        public static void Stop()
+        {
+            _stallLink = null;
+            _stallTimer?.Dispose();
+            _stallTimer = null;
+            RestoreNativeTempo();
+            _room.Clear();
+            _roomLink = null;
+        }
+
+        static void DisableMenuScale()
+        {
+            HUD._DISABLE_REDUCED_MENU_TIME_SCALE();
+            _menuScaleDisabled = true;
+        }
+
+        static void RestoreMenuScale()
+        {
+            if (!_menuScaleDisabled) return;
+            HUD._ENABLE_REDUCED_MENU_TIME_SCALE();
+            _menuScaleDisabled = false;
+        }
 
         static void NoOne(bool quiet)
         {
@@ -104,7 +151,7 @@ namespace RDR2Coop.Mod
             PLAYER._SPECIAL_ABILITY_SET_DISABLED(me, true);   // every frame: beta.15 logs show Dead Eye running minutes after a single switch-off
             if (quiet) return;
             if (Game.Player.IsInDeadEye) EndDeadEye(me);
-            HUD._DISABLE_REDUCED_MENU_TIME_SCALE();
+            DisableMenuScale();
             MISC.SET_TIME_SCALE(1f);
             float real = MISC.GET_SYSTEM_TIME_STEP(), game = MISC.GET_FRAME_TIME();
             if (real > 0.0005f && real <= SlowDetector.MaxRealStep && game / real < SlowDetector.SlowBelow && _stillSlowLogged < 6)
@@ -117,7 +164,8 @@ namespace RDR2Coop.Mod
 
         public static void OnPause(byte from, string text, ServerLink link, long now)
         {
-            if (!HostPause || LiveSessionMenu || from == link.MyId) return;
+            if (!HostPause || from == link.MyId) return;
+            if (LiveSessionMenu && _room.HasGamePeer(link.State == LinkState.Connected, link.MyId, link.Roster)) return;
             if ((text ?? "").StartsWith("1")) { _pausedAt[from] = now; if (text.EndsWith("photo")) _photo.Add(from); else _photo.Remove(from); }
             else { _pausedAt.Remove(from); _photo.Remove(from); }
         }
@@ -132,7 +180,25 @@ namespace RDR2Coop.Mod
 
         public static void Tick(ServerLink link, long now)
         {
-            bool liveMenu = LiveSessionMenu && link.State == LinkState.Connected;
+            TrackRoom(link);
+            bool linked = link.State == LinkState.Connected;
+            bool connected = linked && link.Roster.Count > 1;
+            if (connected && (_gameClientSentAt == long.MinValue || now - _gameClientSentAt >= RealtimeRoom.AnnounceMs))
+            {
+                link.SendNotice(Protocol.Broadcast, NoticeKind.SlowMo, RealtimeRoom.GameClientNotice);
+                _gameClientSentAt = now;
+            }
+            bool partner = _room.HasGamePeer(linked, link.MyId, link.Roster);
+            bool liveMenu = LiveSessionMenu && partner;
+
+            // An empty room and a simulated seat both leave Story Mode in charge of tempo.
+            if (!connected || ((RealtimeAbilities || LiveSessionMenu) && !partner))
+            {
+                if (_stallLink != null || _pausedByHost || _pauseSent) StopSharedPause(link);
+                RestoreNativeTempo();
+                return;
+            }
+
             if (liveMenu)
             {
                 if (_stallLink != null || _pausedByHost || _pauseSent) StopSharedPause(link);
@@ -141,21 +207,13 @@ namespace RDR2Coop.Mod
             else if (HostPause) Pause(link, now);
             else if (_stallLink != null || _pausedByHost || _pauseSent) StopSharedPause(link);
             if (_pausedByHost) return;   // nothing else sets the pace while the host has us paused
-            bool linked = link.State == LinkState.Connected;
-            bool connected = linked && link.Roster.Count > 1;
             bool quiet = Cutscenes.Playing || MissionProbe.InMissionScene || HUD.IS_PAUSE_MENU_ACTIVE() || DLC.GET_IS_LOADING_SCREEN_ACTIVE();
-            if (SlowMoShare.UseRealtimeAbilities(RealtimeAbilities, linked, link.IAmHost, link.Roster.Count))
+            if (RealtimeAbilities && partner)
             {
                 TickRealtimeAbilities(link, quiet, now);
                 return;
             }
-            if (_realtimeActive)
-            {
-                _realtimeActive = false;
-                _paceSource = null;
-                _detect.Reset();
-                Log("real-time ability mode ended");
-            }
+            if (_realtimeActive) RestoreNativeTempo();
             if (connected && link.IAmHost && now - _ruleSentAt >= RuleEveryMs)
             {
                 link.SendNotice(Protocol.Broadcast, NoticeKind.SlowMo, On ? "rule 1" : "rule 0");
@@ -171,6 +229,7 @@ namespace RDR2Coop.Mod
                 return;
             }
             DeadEye(false);
+            RestoreMenuScale();
             if (!_said) { _said = true; CoopScript.Log("slow motion: everyone's: Dead Eye, the weapon wheel and the like slow every player's game ([Gameplay] SharedSlowMotion=No: no one's)"); }
 
             // Ours: measured only while we don't run at a partner's pace.
@@ -214,12 +273,29 @@ namespace RDR2Coop.Mod
             }
         }
 
+        static void RestoreNativeTempo()
+        {
+            if (_realtimeActive) Log("real-time ability mode ended: native Story Mode tempo");
+            _realtimeActive = false;
+            _paceSource = null;
+            _detect.Reset();
+            _share.Clear();
+            _sent = 1f;
+            RestoreMenuScale();
+            DeadEye(false);
+            AbilityTempo.Restore();
+            if (_pausedByHost || _applied < 1f) MISC.SET_TIME_SCALE(1f);
+            _pausedByHost = false;
+            _applied = 1f;
+            _from = 0;
+        }
+
         static void TickRealtimeAbilities(ServerLink link, bool quiet, long now)
         {
             if (!_realtimeActive)
             {
                 _realtimeActive = true;
-                CoopScript.Log("slow motion: real-time ability mode active: " + (link.Roster.Count > 1 ? "partner connected" : "host waiting for a partner"));
+                CoopScript.Log("slow motion: real-time ability mode active: verified game client connected");
             }
             DeadEye(false);
             if (_sent < 1f)
@@ -233,7 +309,11 @@ namespace RDR2Coop.Mod
                 _applied = 1f;
                 _from = 0;
             }
-            if (!quiet) HUD._DISABLE_REDUCED_MENU_TIME_SCALE();
+            if (!quiet)
+            {
+                DisableMenuScale();
+                AbilityTempo.Tick();
+            }
             string source = null;
             if (!quiet)
             {
@@ -305,7 +385,7 @@ namespace RDR2Coop.Mod
             int nowTick = System.Environment.TickCount;
             // photo mode stops our ticks too once the camera moves: keep the pause going while it was on at the last tick
             bool photoStall = _pauseSent && _photoSent && nowTick - _lastTickAt >= 1000;
-            if (LiveSessionMenu || link == null || link.State != LinkState.Connected || !(photoStall || SlowMoShare.PauseStalled(_pressAt, _lastTickAt, nowTick))) return;
+            if (link == null || link.State != LinkState.Connected || !(photoStall || SlowMoShare.PauseStalled(_pressAt, _lastTickAt, nowTick))) return;
             link.SendNotice(Protocol.Broadcast, NoticeKind.Pause, photoStall ? "1 photo" : "1");
             if (!_stallSent) { _stallSent = true; _stallSends = 0; CoopScript.Log($"pause: our pause menu opened (ticks stopped {nowTick - _lastTickAt} ms after the pause key): every player's game pauses"); }
             _stallSends++;

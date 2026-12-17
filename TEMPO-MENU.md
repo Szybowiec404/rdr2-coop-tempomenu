@@ -1,22 +1,21 @@
 # RDR2 Co-op TempoMenu Preview
 
-TempoMenu is an unofficial fork preview based on [RDR2 Co-op 0.9.3-beta.8](https://github.com/BigCheeseThe3st/rdr2-coop/releases/tag/v0.9.3-beta.8), protocol 14. It adds a real-time room option and an optional guard against entering menus that pause Story Mode. Upstream credit goes to BigCheeseThe3st and the RDR2 Co-op contributors.
+TempoMenu is an unofficial fork preview based on [RDR2 Co-op 0.9.3-beta.8](https://github.com/BigCheeseThe3st/rdr2-coop/releases/tag/v0.9.3-beta.8), protocol 14. This candidate keeps native Story Mode tempo while alone, and requests real-time abilities when at least one other client running this candidate confirms its presence. Upstream credit goes to BigCheeseThe3st and the RDR2 Co-op contributors.
 
 ## Easy install on Windows
 
-1. Install the upstream **full 0.9.3-beta.8 Windows .NET 9 build** and its ScriptHookRDR2 dependency. Install Lenny Mod Loader. Close RDR2 and Lenny before continuing.
-2. Download the optional **Non Slow Motion Dead Eye** file from [Ability Cards](https://www.nexusmods.com/reddeadredemption2/mods/2054?tab=files) and unpack it to a temporary folder. Keep the unpacked `playerspecialabilities.ymt` handy. You only need the optional data file.
-3. Extract the TempoMenu release ZIP. Run **Easy Install.cmd**, select the folder containing `RDR2.exe`, then select the extracted `playerspecialabilities.ymt` when asked. **Restore Previous.cmd** restores the original DLL, INI and data file or removes a data file added by this installer.
-4. Start Story Mode and create or join a Co-op room. In `scripts\RDR2Coop.log`, confirm `real-time ability mode active`. Use identical versions and settings for two-player testing. Easy Install leaves the native pause controls available (`LiveSessionMenu=No`). Turn the guard on only if you want to test it.
+1. Install the upstream **full 0.9.3-beta.8 Windows .NET 9 build** and its ScriptHookRDR2 dependency. Close RDR2 and Lenny before continuing. If you used Easy Install for the earlier preview, run its **Restore Previous.cmd** before upgrading.
+2. Extract the candidate ZIP and run **Easy Install.cmd**. Select the folder containing `RDR2.exe`. The installer backs up the old files and removes a recognized earlier `playerspecialabilities.ymt` override from the active Lenny path. If it finds unknown ability data, review the named file in Lenny first. **Restore Previous.cmd** restores the original DLL, INI and any removed override.
+3. Start Story Mode and create or join a room. Both players need the same candidate. A relay or simulated player cannot activate it. Look for `real-time ability mode active: verified game client connected`, and a separate `native eye data set to real-time` line. The first line alone does not confirm the eye override. Easy Install leaves the native pause controls available (`LiveSessionMenu=No`).
 
 ## Manual install
 
-Back up the original files first. Put the supplied DLL over `<RDR2>\RDR2Coop\RDR2Coop.dll`. Generate the data file locally using the included `New-EagleEyeRealtimeData.ps1` and put it at `<RDR2>\lml\replace\data_0\data\playerspecialabilities.ymt`. The generator checks the input SHA-256 and normalizes one Eagle Eye time scale from the optional data file. This LML data override applies in Story Mode before a room is joined, too.
+Back up the original files first. Put the supplied DLL over `<RDR2>\RDR2Coop\RDR2Coop.dll`. Move any active `playerspecialabilities.ymt` override out of the Lenny profile before launching so the game starts with its native ability data. Check `vfs.log` for a replacement from any other mod.
 
-In `scripts\RDR2Coop.ini`, set `RealtimeAbilities=Yes`, `LiveSessionMenu=Yes`, and `HostPauseForAll=No` in `[Gameplay]`. Keep the stock update channel separate from this preview. In particular, switching channels in-game can replace the preview DLL.
+In `scripts\RDR2Coop.ini`, set `RealtimeAbilities=Yes`, `LiveSessionMenu=No`, and `HostPauseForAll=No` in `[Gameplay]`. Keep the stock update channel separate from this preview. In particular, switching channels in-game can replace the preview DLL.
 
 ## Tested and open
 
-One local-host session measured normal world speed during Dead Eye, Eagle Eye, and both wheels. Full Dead Eye effects and target marking still need a recorded pass on this build. With the optional live-session menu guard on, the Xbox Menu button blocks native pause and shows a notice. A controller-only replacement menu and Quit option are pending. To retain native pause controls, set `LiveSessionMenu=No`. The Co-op menu remains available via the keyboard shortcut. One first launch exited with `0xc0000005`; the repeat reached the game and passed the local speed checks. A two-player validation remains open.
+The earlier preview passed local speed checks with a global ability data override. This candidate uses a runtime lookup for the two eye scales on game build 1.0.1491.50. If the lookup cannot identify both records, it leaves their data alone. The ability transition, visuals, marks and firing sequence still need an in-game check before release. Run the same short check in Story Mode, alone in a room, with another game client, and after the last peer leaves without relaunching. With the optional live-session menu guard enabled the Xbox Menu button still uses a notice. The controller replacement menu and Quit option are pending.
 
 Source corresponds to the preview release tag. The upstream GPL-3.0 license is retained in [LICENSE](LICENSE) and the original project documentation remains in [README.md](README.md). Build the mod with `dotnet build src/RDR2Coop.csproj -c Release -f net9.0` using the .NET 9 SDK. See [BUILDING.md](BUILDING.md) for the rest of the upstream tooling.

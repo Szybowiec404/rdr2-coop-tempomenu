@@ -457,7 +457,7 @@ namespace RDR2Coop.Mod
                 Say($"Co-op: joined {server} as player {_link.MyId}");
                 Log($"joined {server}:{port} as player {_link.MyId}, host {_link.HostId}");
             };
-            _link.RosterChanged += OnRoster;
+            _link.RosterChanged += () => { SlowMo.OnRoster(_link); OnRoster(); };
             _link.Disconnected += reason =>
             {
                 ClearSession();

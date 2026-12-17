@@ -1,25 +1,18 @@
 param(
     [Parameter(Mandatory=$true)][ValidateSet('JohnLook','TempoMenu')][string]$Product,
     [switch]$Restore,
-    [string]$GamePath,
-    [string]$DataFile
+    [string]$GamePath
 )
 $ErrorActionPreference = 'Stop'
 
-function Select-InputPath([bool]$Folder, [string]$Title) {
+function Select-GameFolder {
     Add-Type -AssemblyName System.Windows.Forms
-    if ($Folder) {
-        $dialog = New-Object Windows.Forms.FolderBrowserDialog
-        $dialog.Description = $Title
-        $dialog.ShowNewFolderButton = $false
-    } else {
-        $dialog = New-Object Windows.Forms.OpenFileDialog
-        $dialog.Title = $Title
-        $dialog.Filter = 'Special abilities data|playerspecialabilities.ymt'
-    }
+    $dialog = New-Object Windows.Forms.FolderBrowserDialog
+    $dialog.Description = 'Select the folder containing RDR2.exe.'
+    $dialog.ShowNewFolderButton = $false
     try {
         if ($dialog.ShowDialog() -ne [Windows.Forms.DialogResult]::OK) { throw 'Cancelled.' }
-        if ($Folder) { $dialog.SelectedPath } else { $dialog.FileName }
+        $dialog.SelectedPath
     } finally { $dialog.Dispose() }
 }
 
@@ -72,7 +65,7 @@ function Restore-Entries($Entries, [string]$Backup, [bool]$CheckInstalled) {
 }
 
 if (Get-Process RDR2,PlayRDR2,ModManager.UI -ErrorAction SilentlyContinue) { throw 'Close RDR2 and Lenny Mod Loader, then retry.' }
-if (-not $GamePath) { $GamePath = Select-InputPath -Folder $true -Title 'Select the folder containing RDR2.exe.' }
+if (-not $GamePath) { $GamePath = Select-GameFolder }
 $game = (Resolve-Path -LiteralPath $GamePath).Path
 if (-not (Test-Path -LiteralPath (Join-Path $game 'RDR2.exe') -PathType Leaf)) { throw "RDR2.exe was not found in $game" }
 $sha = [Security.Cryptography.SHA256]::Create()
@@ -98,32 +91,50 @@ $null = New-Item -ItemType Directory -Path $backup
 if ($Product -eq 'JohnLook') {
     $paths = [ordered]@{'RDR2Coop\JohnLook.dll' = (Join-Path $PSScriptRoot 'JohnLook.dll')}
 } else {
-    if (-not (Test-Path -LiteralPath (Join-Path $game 'vfs.asi') -PathType Leaf)) { throw 'Install Lenny Mod Loader first (vfs.asi is missing).' }
-    if (-not $DataFile) { $DataFile = Select-InputPath -Folder $false -Title 'Select playerspecialabilities.ymt from the original Non Slow Motion Dead Eye optional download.' }
-    $generated = Join-Path $backup 'preview.ymt'
-    & (Join-Path $PSScriptRoot 'New-EagleEyeRealtimeData.ps1') -Source $DataFile -Destination $generated | Out-Null
     $generatedIni = Join-Path $backup 'preview.ini'
     Update-GameplayIni -InputPath (Join-Path $game 'scripts\RDR2Coop.ini') -OutputPath $generatedIni
     $paths = [ordered]@{
         'RDR2Coop\RDR2Coop.dll' = (Join-Path $PSScriptRoot 'RDR2Coop.dll')
         'scripts\RDR2Coop.ini' = $generatedIni
-        'lml\replace\data_0\data\playerspecialabilities.ymt' = $generated
+    }
+    $legacy = 'lml\replace\data_0\data\playerspecialabilities.ymt'
+    $legacyPath = Join-Path $game $legacy
+    $known = @(
+        '2F410CDEBC71776C67B3C937E308E679E772065F7C3D85ABA41B7C4FEA0D2716',
+        'D114863CA4AB94E46D83EDE6B233C5B5DB247C3F4F5BC5625DBA69E76E53B56D'
+    )
+    $lml = Join-Path $game 'lml'
+    if (Test-Path -LiteralPath $lml -PathType Container) {
+        foreach ($override in (Get-ChildItem -LiteralPath $lml -Recurse -File -Filter 'playerspecialabilities.ymt')) {
+            if ($override.FullName -ne $legacyPath -or (Get-Digest $override.FullName) -notin $known) {
+                throw "Another mod supplies ability data: $($override.FullName). Review its Lenny profile before using this preview."
+            }
+            $paths[$legacy] = $null
+        }
     }
 }
 
 $entries = @(foreach ($path in $paths.Keys) {
     $target = Join-Path $game $path
-    $newHash = Get-Digest $paths[$path]
-    if (-not $newHash) { throw "Extract the entire release ZIP first. Missing: $($paths[$path])" }
+    $source = $paths[$path]
+    $newHash = if ($source) { Get-Digest $source } else { '' }
+    if ($source -and -not $newHash) { throw "Extract the entire release ZIP first. Missing: $source" }
     $oldHash = Get-Digest $target
     $saved = Join-Path $backup ('original-' + (Split-Path -Leaf $target))
     if ($oldHash) { Copy-Verified -Source $target -Target $saved -Hash $oldHash }
-    [pscustomobject]@{Target=$target;Source=$paths[$path];Backup=$saved;OldHash=$oldHash;NewHash=$newHash}
+    [pscustomobject]@{Target=$target;Source=$source;Backup=$saved;OldHash=$oldHash;NewHash=$newHash}
 })
 $manifest = [pscustomobject]@{Backup=$backup;Entries=$entries;Incomplete=$true}
 $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $active -Encoding UTF8
 try {
-    foreach ($entry in $entries) { Copy-Verified -Source $entry.Source -Target $entry.Target -Hash $entry.NewHash }
+    foreach ($entry in $entries) {
+        if ($entry.Source) {
+            Copy-Verified -Source $entry.Source -Target $entry.Target -Hash $entry.NewHash
+        } elseif ($entry.OldHash) {
+            if ((Get-Digest $entry.Target) -ne $entry.OldHash) { throw "Ability data changed during installation: $($entry.Target)" }
+            Remove-Item -LiteralPath $entry.Target
+        }
+    }
     $manifest.Incomplete = $false
     $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $active -Encoding UTF8
 } catch {

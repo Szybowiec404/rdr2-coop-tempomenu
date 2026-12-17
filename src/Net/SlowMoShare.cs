@@ -14,8 +14,7 @@ namespace RDR2Coop.Net
         public const int ResendMs = 300;
         public const float Min = 0.1f;
 
-        internal static bool UseRealtimeAbilities(bool enabled, bool connected, bool isHost, int rosterCount) =>
-            enabled && connected && (isHost || rosterCount > 1);
+        public void Clear() => _partners.Clear();
 
         // The pause menu stops our game's ticks, so the tick never sees it open (0 "we paused" lines in 876 players'
         // logs, 10 Dec; #114). A pause key pressed in the last tick, then no tick for StallMs: the menu is open.
@@ -50,6 +49,46 @@ namespace RDR2Coop.Net
                 if (now - p.Value.Value <= ExpireMs && p.Value.Key < t) { t = p.Value.Key; who = p.Key; }
             return t;
         }
+    }
+
+    // A seat in the relay roster is not proof of a running game. Only game-side ticks send this notice.
+    // The existing relay forwards SlowMo notices unchanged, including on servers without this preview.
+    internal sealed class RealtimeRoom
+    {
+        internal const string GameClientNotice = "tempo-game-client-v1";
+        internal const int AnnounceMs = 1000;
+        readonly HashSet<byte> _seen = new HashSet<byte>();
+
+        internal void Observe(byte id, byte localId, IList<RosterEntry> roster)
+        {
+            if (id == 0 || id == localId) return;
+            foreach (var member in roster)
+                if (member.Id == id) { _seen.Add(id); return; }
+        }
+
+        internal void KeepRoster(IList<RosterEntry> roster)
+        {
+            var gone = new List<byte>();
+            foreach (var participant in _seen)
+            {
+                bool present = false;
+                foreach (var member in roster)
+                    if (member.Id == participant) { present = true; break; }
+                if (!present) gone.Add(participant);
+            }
+            foreach (var id in gone) _seen.Remove(id);
+        }
+
+        internal bool HasGamePeer(bool connected, byte localId, IList<RosterEntry> roster)
+        {
+            if (!connected) return false;
+            foreach (var member in roster)
+                if (member.Id != 0 && member.Id != localId && _seen.Contains(member.Id))
+                    return true;
+            return false;
+        }
+
+        internal void Clear() => _seen.Clear();
     }
 
     // Our own slow motion, from the game's frame time against the real one. A frame that took long (a hitch: the

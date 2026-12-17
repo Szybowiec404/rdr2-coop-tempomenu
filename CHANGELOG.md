@@ -4,7 +4,7 @@ Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
 ## 0.9.3-beta.8 (beta, not released yet) - protocol 14
-- **Real-time abilities (experimental):** with matching game data, keep the native abilities active without broadcasting or following slow motion, and measure each ability's local pace.
+- **Real-time abilities (experimental):** keep native Story Mode pace when alone and after the last game client leaves. In a shared session, keep the active abilities and avoid shared slow motion. Eye data is overridden only when the runtime layout is verified. Measure each ability's local pace.
 - **Log only: when a copy of the host's people can't be made.** Guests' logs show the game refusing to create copies
   of the host's people and animals, sometimes for minutes (NPCs missing on the guest's screen), while it holds 150
   people, its limit. The log line now says what fills it at that moment: the people around you, the copies, your own
