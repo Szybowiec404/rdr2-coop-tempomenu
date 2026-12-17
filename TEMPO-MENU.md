@@ -16,6 +16,8 @@ In `scripts\RDR2Coop.ini`, set `RealtimeAbilities=Yes`, `LiveSessionMenu=No`, an
 
 ## Tested and open
 
-The earlier preview passed local speed checks with a global ability data override. This candidate uses a runtime lookup for the two eye scales on game build 1.0.1491.50. If the lookup cannot identify both records, it leaves their data alone. The ability transition, visuals, marks and firing sequence still need an in-game check before release. Run the same short check in Story Mode, alone in a room, with another game client, and after the last peer leaves without relaunching. With the optional live-session menu guard enabled the Xbox Menu button still uses a notice. The controller replacement menu and Quit option are pending.
+The earlier preview ran in real time even when the host was alone. A local-host test on this build confirmed native slowdown both offline and while waiting alone, with no VFS replacement of `playerspecialabilities.ymt`. This candidate uses a runtime lookup for the two eye scales on game build 1.0.1491.50. If the lookup cannot identify both records, it leaves their data alone. Two real players on the same build still need to verify real-time behavior, eye effects, marks, the firing sequence, and the return to native tempo after the last partner leaves. The optional live-session menu guard still uses a notice on the Xbox Menu button. The controller replacement menu and Quit option are pending.
+
+One first Story Mode load exited with `0xc0000005`. The retry passed the solo and empty-room checks. The faulting module is unknown, and the same startup symptom was seen in DUET 4.
 
 Source corresponds to the preview release tag. The upstream GPL-3.0 license is retained in [LICENSE](LICENSE) and the original project documentation remains in [README.md](README.md). Build the mod with `dotnet build src/RDR2Coop.csproj -c Release -f net9.0` using the .NET 9 SDK. See [BUILDING.md](BUILDING.md) for the rest of the upstream tooling.

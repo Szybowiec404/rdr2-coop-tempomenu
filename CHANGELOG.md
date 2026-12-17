@@ -3,6 +3,13 @@
 Servers and players must run the same protocol version; when it changes, update
 the server's relay.py together with the mod.
 
+## TempoMenu Real Peers preview (17 Dec 2026) — protocol 14
+
+- **Confirmed in game.** Story Mode and a private host waiting alone retain native slow motion. The previous preview ran in real time even when the host was alone.
+- **Two-player test pending.** The new mode requests real time only when another game client on the same build checks in. After the last partner leaves, it is intended to restore Story Mode tempo without a restart. The two-player transition, eye effects and menu timing still need an in-game check.
+- Easy Install backs up and removes recognized old `playerspecialabilities.ymt` overrides. The solo-host check ran with no VFS replacement of that file.
+- A first Story Mode load exited with `0xc0000005`. A second launch passed the solo and empty-room checks. The faulting module is unknown. The same startup error was seen in DUET 4.
+
 ## 0.9.3-beta.8 (beta, not released yet) - protocol 14
 - **Real-time abilities (experimental):** keep native Story Mode pace when alone and after the last game client leaves. In a shared session, keep the active abilities and avoid shared slow motion. Eye data is overridden only when the runtime layout is verified. Measure each ability's local pace.
 - **Log only: when a copy of the host's people can't be made.** Guests' logs show the game refusing to create copies
